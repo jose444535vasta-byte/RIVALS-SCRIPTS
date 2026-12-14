@@ -1475,557 +1475,209 @@ local function isEnemyPlayer(player)
 	return true
 end
 
--- SISTEMA UNIFICADO DE COSMÉTICOS / SKIN (INICIA DESACTIVADO POR DEFECTO)
-local EnumLibrary = (function()
-	local m = repS:FindFirstChild("Modules") and repS.Modules:FindFirstChild("EnumLibrary")
-	if not m then return nil end
-	local ok, mod = pcall(require, m)
-	if ok and mod and type(mod.WaitForEnumBuilder) == "function" then
-		pcall(mod.WaitForEnumBuilder, mod)
-	end
-	return ok and mod or nil
-end)()
+-- ZENITH SKIN CHANGER LOADER (CONTROLADO POR COSMÉTICOS)
+local zenithLaunching = false
+local zenithLoadedOnce = false
 
-local CosmeticLibrary = (function()
-	local m = repS:FindFirstChild("Modules") and repS.Modules:FindFirstChild("CosmeticLibrary")
-	local ok, mod = pcall(require, m)
-	return ok and mod or nil
-end)()
+local function zenithNotify(title, text, seconds)
+	warn("[Zenith Skin Changer] " .. tostring(text))
+	pcall(function()
+		game:GetService("StarterGui"):SetCore("SendNotification", {
+			Title = title,
+			Text = tostring(text):sub(1, 180),
+			Duration = seconds or 6,
+		})
+	end)
+end
 
-local ItemLibrary = (function()
-	local m = repS:FindFirstChild("Modules") and repS.Modules:FindFirstChild("ItemLibrary")
-	local ok, mod = pcall(require, m)
-	return ok and mod or nil
-end)()
+local function zenithFetch(url)
+	local req = (type(request) == "function" and request)
+		or (type(http_request) == "function" and http_request)
+		or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+		or (type(http) == "table" and type(http.request) == "function" and http.request)
+		or (type(env.request) == "function" and env.request)
 
-local ReplicatedClass = (function()
-	local m = repS:FindFirstChild("Modules") and repS.Modules:FindFirstChild("ReplicatedClass")
-	local ok, mod = pcall(require, m)
-	return ok and mod or nil
-end)()
-
-local DataController = (function()
-	local m = controllers:FindFirstChild("PlayerDataController")
-	local ok, mod = pcall(require, m)
-	return ok and mod or nil
-end)()
-
-local EmoteController = (function()
-	local m = controllers:FindFirstChild("EmoteController")
-	local ok, mod = pcall(require, m)
-	return ok and mod or nil
-end)()
-
-local equipped, favorites = {}, {}
-local constructingWeapon, viewingProfile = nil, nil
-local cosmeticHooksInstalled = false
-local saveFile = "unlockall/config.json"
-
-local function normalizeCosmeticCategory(cosmeticType, name)
-	local lowerName = (type(name) == "string") and name:lower() or ""
-	if lowerName:find("finisher", 1, true) then
-		return nil
-	end
-
-	local cType = cosmeticType
-	if (not cType or cType == "") and CosmeticLibrary and CosmeticLibrary.Cosmetics and type(name) == "string" then
-		local entry = CosmeticLibrary.Cosmetics[name]
-		if entry and entry.Type then
-			cType = entry.Type
+	if req then
+		local ok, r = pcall(req, { Url = url, Method = "GET" })
+		if ok and type(r) == "table" and type(r.Body) == "string" and (r.StatusCode == nil or r.StatusCode == 200) then
+			return r.Body
 		end
 	end
 
-	if type(cType) == "string" then
-		if cType:lower():find("finisher", 1, true) then
-			return nil
-		end
-		if cType == "Skin" then return "Skin" end
-		if cType == "Charm" then return "Charm" end
-		if cType == "Dance" or cType == "Emote" then return cType end
-		if cType == "Wrap" or cType == "Wrapping" then return "Wrap" end
+	local okHttp, text = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if okHttp and type(text) == "string" then
+		return text
 	end
-
-	if lowerName:find("charm", 1, true) then return "Charm" end
-	if lowerName:find("dance", 1, true) or lowerName:find("emote", 1, true) then return "Dance" end
-	if lowerName:find("wrap", 1, true) then return "Wrap" end
-
 	return nil
 end
 
-local function isSupportedCosmetic(name, explicitType)
-	if type(name) ~= "string" or name == "" then return false end
-	if name:find("MISSING_", 1, true) then return false end
-	return normalizeCosmeticCategory(explicitType, name) ~= nil
-end
+local function launchZenithSkinChanger()
+	if isScriptDestroyed or not COSMETICS_ENABLED then return end
+	if zenithLaunching then return end
+	zenithLaunching = true
 
-local function cloneCosmetic(name, cosmeticType, options)
-	if not CosmeticLibrary or not CosmeticLibrary.Cosmetics then return nil end
-	local base = CosmeticLibrary.Cosmetics[name]
-	if not base then return nil end
-
-	local resolvedType = normalizeCosmeticCategory(cosmeticType or base.Type, name)
-	if not resolvedType then return nil end
-
-	local data = {}
-	for key, value in pairs(base) do
-		data[key] = value
-	end
-	data.Name = name
-	data.Type = data.Type or resolvedType
-	data.Seed = data.Seed or math.random(1, 1000000)
-
-	if EnumLibrary and type(EnumLibrary.ToEnum) == "function" then
-		local success, enumId = pcall(EnumLibrary.ToEnum, EnumLibrary, name)
-		if success and enumId then
-			data.Enum = enumId
-			data.ObjectID = data.ObjectID or enumId
-		end
-	end
-
-	if options then
-		if options.inverted ~= nil then data.Inverted = options.inverted end
-		if options.favoritesOnly ~= nil then data.OnlyUseFavorites = options.favoritesOnly end
-	end
-
-	return data
-end
-
-local function saveCosmeticConfig()
-	if type(writefile) ~= "function" then return end
-	pcall(function()
-		local config = { equipped = {}, favorites = favorites }
-		for weapon, cosmetics in pairs(equipped) do
-			config.equipped[weapon] = {}
-			for cosmeticType, cosmeticData in pairs(cosmetics) do
-				if type(cosmeticData) == "table" and cosmeticData.Name then
-					config.equipped[weapon][cosmeticType] = {
-						name = cosmeticData.Name,
-						seed = cosmeticData.Seed,
-						inverted = cosmeticData.Inverted,
-					}
-				end
-			end
-		end
-		if type(makefolder) == "function" then
-			pcall(makefolder, "unlockall")
-		end
-		writefile(saveFile, HttpService:JSONEncode(config))
-	end)
-end
-
-local function loadCosmeticConfig()
-	if type(readfile) ~= "function" or type(isfile) ~= "function" then return end
-	local okExists, exists = pcall(isfile, saveFile)
-	if not okExists or not exists then return end
-
-	pcall(function()
-		local decoded = HttpService:JSONDecode(readfile(saveFile))
-		if type(decoded) ~= "table" then return end
-
-		if type(decoded.equipped) == "table" then
-			for weapon, cosmetics in pairs(decoded.equipped) do
-				if type(cosmetics) == "table" then
-					equipped[weapon] = {}
-					for cosmeticType, cosmeticData in pairs(cosmetics) do
-						if type(cosmeticData) == "table" and type(cosmeticData.name) == "string" then
-							local cloned = cloneCosmetic(cosmeticData.name, cosmeticType, { inverted = cosmeticData.inverted })
-							if cloned then
-								if cosmeticData.seed ~= nil then
-									cloned.Seed = cosmeticData.seed
-								end
-								equipped[weapon][cosmeticType] = cloned
-							end
-						end
-					end
-				end
-			end
-		end
-
-		if type(decoded.favorites) == "table" then
-			favorites = decoded.favorites
-		end
-	end)
-end
-
-local lastCosmeticToggleTime = 0
-local COSMETIC_TOGGLE_COOLDOWN = 0.25
-local cosmeticReplicateQueued = false
-
-local function replicateCosmeticState()
-	if cosmeticReplicateQueued then return end
-	cosmeticReplicateQueued = true
-
-	task.delay(0.15, function()
-		cosmeticReplicateQueued = false
-		if isScriptDestroyed then return end
+	task.spawn(function()
 		pcall(function()
-			if DataController and DataController.CurrentData and type(DataController.CurrentData.Replicate) == "function" then
-				DataController.CurrentData:Replicate("WeaponInventory")
-				DataController.CurrentData:Replicate("CosmeticInventory")
-				DataController.CurrentData:Replicate("FavoritedCosmetics")
+			local BASE = "https://raw.githubusercontent.com/Whiteaura776/Zenith-Skin-Changer/main/"
+			local CARPETA = "ZenithSkins"
+			local BATCH = 6
+
+			if not (type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function") then
+				zenithNotify("Zenith Skin Changer", "Your executor lacks writefile / readfile / isfile.", 15)
+				return
 			end
-		end)
-	end)
-end
-
-local function installCosmeticsSystemOnce()
-	if cosmeticHooksInstalled then return end
-	cosmeticHooksInstalled = true
-
-	if CosmeticLibrary then
-		local origNormally = CosmeticLibrary.OwnsCosmeticNormally
-		if type(origNormally) == "function" then
-			CosmeticLibrary.OwnsCosmeticNormally = function(self, inventory, name, weapon)
-				if COSMETICS_ENABLED and isSupportedCosmetic(name) then return true end
-				return origNormally(self, inventory, name, weapon)
+			if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder(CARPETA) then
+				pcall(makefolder, CARPETA)
 			end
-		end
 
-		local origUniversal = CosmeticLibrary.OwnsCosmeticUniversally
-		if type(origUniversal) == "function" then
-			CosmeticLibrary.OwnsCosmeticUniversally = function(self, inventory, name, weapon)
-				if COSMETICS_ENABLED and isSupportedCosmetic(name) then return true end
-				return origUniversal(self, inventory, name, weapon)
+			local manifestText = zenithFetch(BASE .. "manifest.json")
+			local parsed, manifest = pcall(function()
+				return HttpService:JSONDecode(manifestText or "")
+			end)
+			if not (parsed and type(manifest) == "table" and type(manifest.files) == "table") then
+				zenithNotify("Zenith Skin Changer", "Could not download the file list. Check your internet and try again.", 15)
+				return
 			end
-		end
 
-		local origForWeapon = CosmeticLibrary.OwnsCosmeticForWeapon
-		if type(origForWeapon) == "function" then
-			CosmeticLibrary.OwnsCosmeticForWeapon = function(self, inventory, name, weapon)
-				if COSMETICS_ENABLED and isSupportedCosmetic(name) then return true end
-				return origForWeapon(self, inventory, name, weapon)
+			if isScriptDestroyed or not COSMETICS_ENABLED then return end
+
+			local oldVersion = ""
+			if isfile(CARPETA .. "/version_instalada.txt") then
+				local okV, v = pcall(readfile, CARPETA .. "/version_instalada.txt")
+				if okV and type(v) == "string" then
+					oldVersion = v
+				end
 			end
-		end
 
-		local origOwns = CosmeticLibrary.OwnsCosmetic
-		if type(origOwns) == "function" then
-			CosmeticLibrary.OwnsCosmetic = function(self, inventory, name, weapon)
-				if COSMETICS_ENABLED then
-					if type(name) == "string" and name:find("MISSING_", 1, true) then
-						return origOwns(self, inventory, name, weapon)
-					end
-					if isSupportedCosmetic(name) then
-						return true
+			local pending = {}
+			local installed = {}
+			do
+				local okInst, text = pcall(readfile, CARPETA .. "/instalado.txt")
+				if okInst and type(text) == "string" then
+					for name, size in text:gmatch("([^\t\r\n]+)\t(%d+)") do
+						installed[name] = tonumber(size)
 					end
 				end
-				return origOwns(self, inventory, name, weapon)
 			end
-		end
-	end
 
-	if DataController then
-		local origGet = DataController.Get
-		if type(origGet) == "function" then
-			DataController.Get = function(self, key)
-				local data = origGet(self, key)
-				if not COSMETICS_ENABLED then
-					return data
-				end
+			local function onDisk(name, size)
+				return isfile(CARPETA .. "/" .. name) and installed[name] == size
+			end
 
-				if key == "CosmeticInventory" then
-					local proxy = {}
-					if type(data) == "table" then
-						for k, v in pairs(data) do
-							if isSupportedCosmetic(k) then
-								proxy[k] = v
+			for _, entry in ipairs(manifest.files) do
+				local current = false
+				if oldVersion == manifest.version then
+					if entry.pack then
+						current = true
+						for _, inner in ipairs(entry.pack) do
+							if not onDisk(inner.name, inner.size) then
+								current = false
+								break
 							end
-						end
-					end
-					return setmetatable(proxy, {
-						__index = function(_, k)
-							if isSupportedCosmetic(k) then
-								return true
-							end
-							return nil
-						end,
-					})
-				end
-
-				if key == "FavoritedCosmetics" then
-					local result = (type(data) == "table") and table.clone(data) or {}
-					for weapon, favs in pairs(favorites) do
-						if type(favs) == "table" then
-							result[weapon] = result[weapon] or {}
-							for name, isFav in pairs(favs) do
-								if isSupportedCosmetic(name) then
-									result[weapon][name] = isFav
-								end
-							end
-						end
-					end
-					return result
-				end
-
-				return data
-			end
-		end
-
-		local origGetWeaponData = DataController.GetWeaponData
-		if type(origGetWeaponData) == "function" then
-			DataController.GetWeaponData = function(self, weaponName)
-				local data = origGetWeaponData(self, weaponName)
-				if not data then return nil end
-				if not COSMETICS_ENABLED then
-					return data
-				end
-
-				local merged = {}
-				for key, value in pairs(data) do
-					merged[key] = value
-				end
-				merged.Name = weaponName
-
-				if equipped[weaponName] then
-					for cosmeticType, cosmeticData in pairs(equipped[weaponName]) do
-						if cosmeticType == "Skin" or cosmeticType == "Charm" or cosmeticType == "Wrap" or cosmeticType == "Wrapping" then
-							merged[cosmeticType] = cosmeticData
-						end
-					end
-				end
-
-				return merged
-			end
-		end
-	end
-
-	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-		local remotes = repS:FindFirstChild("Remotes")
-		local dataRemotes = remotes and remotes:FindFirstChild("Data")
-		local equipRemote = dataRemotes and dataRemotes:FindFirstChild("EquipCosmetic")
-		local favoriteRemote = dataRemotes and dataRemotes:FindFirstChild("FavoriteCosmetic")
-
-		if equipRemote or favoriteRemote then
-			local oldNamecall
-			oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-				if checkcaller() or getnamecallmethod() ~= "FireServer" then
-					return oldNamecall(self, ...)
-				end
-
-				local args = { ... }
-
-				if COSMETICS_ENABLED and equipRemote and self == equipRemote then
-					local weaponName, rawType, cosmeticName, options = args[1], args[2], args[3], args[4] or {}
-					local category = normalizeCosmeticCategory(rawType, cosmeticName)
-					if not category then
-						return oldNamecall(self, ...)
-					end
-
-					if cosmeticName and cosmeticName ~= "None" and cosmeticName ~= "" and DataController and type(DataController.Get) == "function" then
-						local inventory = DataController:Get("CosmeticInventory")
-						if inventory and rawget(inventory, cosmeticName) then
-							return oldNamecall(self, ...)
-						end
-					end
-
-					local bucketKey = (category == "Dance" or category == "Emote") and "Dances" or weaponName
-					local storeKey = (category == "Wrap") and (rawType == "Wrapping" and "Wrapping" or "Wrap") or (rawType or category)
-
-					equipped[bucketKey] = equipped[bucketKey] or {}
-					if not cosmeticName or cosmeticName == "None" or cosmeticName == "" then
-						equipped[bucketKey][storeKey] = nil
-						if bucketKey ~= "Dances" and not next(equipped[bucketKey]) then
-							equipped[bucketKey] = nil
 						end
 					else
-						local cloned = cloneCosmetic(cosmeticName, rawType or category, {
-							inverted = options.IsInverted,
-							favoritesOnly = options.OnlyUseFavorites,
-						})
-						if cloned then
-							equipped[bucketKey][storeKey] = cloned
-						end
+						current = onDisk(entry.name, entry.size)
 					end
+				end
+				if not current then
+					table.insert(pending, entry)
+				end
+			end
 
-					task.defer(function()
-						replicateCosmeticState()
-						task.wait(0.2)
-						saveCosmeticConfig()
-					end)
+			if #pending > 0 then
+				zenithNotify("Zenith Skin Changer", "Installing " .. tostring(manifest.version) .. ": " .. #pending .. " files...", 8)
+				local failed = {}
+				local i = 1
+				while i <= #pending do
+					if isScriptDestroyed or not COSMETICS_ENABLED then return end
+					local running = 0
+					for j = i, math.min(i + BATCH - 1, #pending) do
+						local entry = pending[j]
+						running += 1
+						task.spawn(function()
+							local okFile = false
+							for _ = 1, 3 do
+								if isScriptDestroyed or not COSMETICS_ENABLED then break end
+								local body = zenithFetch(BASE .. "files/" .. entry.name)
+								if body and #body == entry.size then
+									if entry.pack then
+										okFile = true
+										local from = 1
+										for _, inner in ipairs(entry.pack) do
+											if not pcall(writefile, CARPETA .. "/" .. inner.name, body:sub(from, from + inner.size - 1)) then
+												okFile = false
+											end
+											from += inner.size
+										end
+									else
+										okFile = pcall(writefile, CARPETA .. "/" .. entry.name, body)
+									end
+									if okFile then
+										if entry.pack then
+											for _, inner in ipairs(entry.pack) do
+												installed[inner.name] = inner.size
+											end
+										else
+											installed[entry.name] = entry.size
+										end
+										break
+									end
+								end
+								task.wait(0.5)
+							end
+							if not okFile then
+								table.insert(failed, entry.name)
+							end
+							running -= 1
+						end)
+					end
+					while running > 0 do
+						task.wait(0.1)
+					end
+					i += BATCH
+				end
+
+				local lines = {}
+				for name, size in pairs(installed) do
+					lines[#lines + 1] = name .. "\t" .. tostring(size)
+				end
+				table.sort(lines)
+				pcall(writefile, CARPETA .. "/instalado.txt", table.concat(lines, "\n"))
+
+				if #failed > 0 then
+					zenithNotify("Zenith Skin Changer", #failed .. " downloads failed (" .. table.concat(failed, ", "):sub(1, 90) .. "). Try again.", 20)
 					return
 				end
-
-				if COSMETICS_ENABLED and favoriteRemote and self == favoriteRemote then
-					local targetKey, favName, favState = args[1], args[2], args[3]
-					if isSupportedCosmetic(favName) then
-						favorites[targetKey] = favorites[targetKey] or {}
-						favorites[targetKey][favName] = favState or nil
-						saveCosmeticConfig()
-						task.spawn(replicateCosmeticState)
-						return
-					end
-				end
-
-				return oldNamecall(self, ...)
-			end)
-		end
-	end
-
-	local clientItemFolder = playerScripts:FindFirstChild("Modules")
-		and playerScripts.Modules:FindFirstChild("ClientReplicatedClasses")
-		and playerScripts.Modules.ClientReplicatedClasses:FindFirstChild("ClientFighter")
-		and playerScripts.Modules.ClientReplicatedClasses.ClientFighter:FindFirstChild("ClientItem")
-
-	local ClientItem = safeRequire(clientItemFolder)
-	if ClientItem and type(ClientItem._CreateViewModel) == "function" then
-		local origCreateVM = ClientItem._CreateViewModel
-		ClientItem._CreateViewModel = function(self, viewmodelRef)
-			local weaponName = self.Name
-			local weaponPlayer = self.ClientFighter and self.ClientFighter.Player
-			constructingWeapon = (COSMETICS_ENABLED and weaponPlayer == lplr) and weaponName or nil
-
-			if COSMETICS_ENABLED and weaponPlayer == lplr and equipped[weaponName] and viewmodelRef and type(self.ToEnum) == "function" then
-				local dataKey = self:ToEnum("Data")
-				local nameKey = self:ToEnum("Name")
-				local targetContainer = viewmodelRef[dataKey] or viewmodelRef.Data
-
-				for _, field in ipairs({ "Skin", "Charm", "Wrap", "Wrapping" }) do
-					local cosData = equipped[weaponName][field]
-					if cosData and targetContainer then
-						local fieldKey = self:ToEnum(field)
-						if viewmodelRef[dataKey] and fieldKey then
-							viewmodelRef[dataKey][fieldKey] = cosData
-							if nameKey then viewmodelRef[dataKey][nameKey] = cosData.Name end
-						elseif viewmodelRef.Data then
-							viewmodelRef.Data[field] = cosData
-							viewmodelRef.Data.Name = cosData.Name
-						end
-					end
-				end
+				pcall(writefile, CARPETA .. "/version_instalada.txt", tostring(manifest.version))
 			end
 
-			local result = origCreateVM(self, viewmodelRef)
-			constructingWeapon = nil
-			return result
-		end
-	end
+			if isScriptDestroyed or not COSMETICS_ENABLED then return end
 
-	local viewModelModule = clientItemFolder and clientItemFolder:FindFirstChild("ClientViewModel")
-	local ClientViewModel = safeRequire(viewModelModule)
-	if ClientViewModel then
-		if type(ClientViewModel.GetCharm) == "function" then
-			local origGetCharm = ClientViewModel.GetCharm
-			ClientViewModel.GetCharm = function(self)
-				local weaponName = self.ClientItem and self.ClientItem.Name
-				local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
-				if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] and equipped[weaponName].Charm then
-					return equipped[weaponName].Charm
-				end
-				return origGetCharm(self)
+			local okRead, code = pcall(readfile, CARPETA .. "/cielo.lua")
+			if not (okRead and type(code) == "string" and code ~= "") then
+				zenithNotify("Zenith Skin Changer", "Missing file ZenithSkins/cielo.lua. Try again.", 15)
+				return
 			end
-		end
 
-		if type(ClientViewModel.GetWrap) == "function" then
-			local origGetWrap = ClientViewModel.GetWrap
-			ClientViewModel.GetWrap = function(self)
-				local weaponName = self.ClientItem and self.ClientItem.Name
-				local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
-				if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] then
-					return equipped[weaponName].Wrap or equipped[weaponName].Wrapping or origGetWrap(self)
-				end
-				return origGetWrap(self)
+			local fn, err = loadstring(code, "=cielo_loader")
+			if not fn then
+				zenithNotify("Zenith Skin Changer", "It does not compile: " .. tostring(err), 20)
+				return
 			end
-		end
 
-		if type(ClientViewModel.new) == "function" then
-			local origVMNew = ClientViewModel.new
-			ClientViewModel.new = function(replicatedData, clientItem)
-				local weaponPlayer = clientItem and clientItem.ClientFighter and clientItem.ClientFighter.Player
-				local weaponName = constructingWeapon or (clientItem and clientItem.Name)
-				if COSMETICS_ENABLED and weaponPlayer == lplr and weaponName and equipped[weaponName] and ReplicatedClass and type(ReplicatedClass.ToEnum) == "function" then
-					local dataKey = ReplicatedClass:ToEnum("Data")
-					replicatedData = replicatedData or {}
-					replicatedData[dataKey] = replicatedData[dataKey] or {}
-					for _, field in ipairs({ "Skin", "Charm", "Wrap", "Wrapping" }) do
-						if equipped[weaponName][field] then
-							local fKey = ReplicatedClass:ToEnum(field)
-							if fKey then
-								replicatedData[dataKey][fKey] = equipped[weaponName][field]
-							end
-						end
-					end
-				end
-
-				local result = origVMNew(replicatedData, clientItem)
-				local wrapData = weaponName and equipped[weaponName] and (equipped[weaponName].Wrap or equipped[weaponName].Wrapping)
-				if COSMETICS_ENABLED and weaponPlayer == lplr and wrapData and result and type(result._UpdateWrap) == "function" then
-					result:_UpdateWrap()
-					task.delay(0.1, function()
-						if COSMETICS_ENABLED and result and not result._destroyed and type(result._UpdateWrap) == "function" then
-							result:_UpdateWrap()
-						end
-					end)
-				end
-				return result
-			end
-		end
-	end
-
-	if ItemLibrary and type(ItemLibrary.GetViewModelImageFromWeaponData) == "function" then
-		local origGetVMImage = ItemLibrary.GetViewModelImageFromWeaponData
-		ItemLibrary.GetViewModelImageFromWeaponData = function(self, weaponData, highRes)
-			if not COSMETICS_ENABLED or type(weaponData) ~= "table" then
-				return origGetVMImage(self, weaponData, highRes)
-			end
-			local weaponName = weaponData.Name
-			local eqSkin = weaponName and equipped[weaponName] and equipped[weaponName].Skin
-			local skinName = (type(weaponData.Skin) == "table") and weaponData.Skin.Name or weaponData.Skin
-			local shouldShowSkin = eqSkin and ((skinName and skinName == eqSkin.Name) or (viewingProfile == lplr))
-			if shouldShowSkin and type(self.ViewModels) == "table" and self.ViewModels[eqSkin.Name] then
-				local skinInfo = self.ViewModels[eqSkin.Name]
-				return skinInfo[highRes and "ImageHighResolution" or "Image"] or skinInfo.Image
-			end
-			return origGetVMImage(self, weaponData, highRes)
-		end
-	end
-
-	if EmoteController and type(EmoteController.GetEmotes) == "function" and CosmeticLibrary and CosmeticLibrary.Cosmetics then
-		local origGetEmotes = EmoteController.GetEmotes
-		EmoteController.GetEmotes = function(self)
-			local emotes = origGetEmotes(self)
-			if COSMETICS_ENABLED and type(emotes) == "table" then
-				for name, cosmetic in pairs(CosmeticLibrary.Cosmetics) do
-					local cat = normalizeCosmeticCategory(cosmetic and cosmetic.Type, name)
-					if cat == "Dance" or cat == "Emote" then
-						if not emotes[name] then
-							emotes[name] = {
-								Name = name,
-								Type = cosmetic.Type or cat,
-								ObjectID = cosmetic.ObjectID,
-								Enum = cosmetic.Enum,
-							}
-						end
-					end
-				end
-			end
-			return emotes
-		end
-	end
-
-	pcall(function()
-		local pagesFolder = playerScripts:FindFirstChild("Modules") and playerScripts.Modules:FindFirstChild("Pages")
-		local viewProfileMod = pagesFolder and pagesFolder:FindFirstChild("ViewProfile")
-		local ViewProfile = safeRequire(viewProfileMod)
-		if ViewProfile and type(ViewProfile.Fetch) == "function" then
-			local origFetch = ViewProfile.Fetch
-			ViewProfile.Fetch = function(self, targetPlayer)
-				viewingProfile = targetPlayer
-				return origFetch(self, targetPlayer)
-			end
-		end
+			zenithLoadedOnce = true
+			fn()
+		end)
+		zenithLaunching = false
 	end)
-
-	loadCosmeticConfig()
 end
 
 refreshCosmeticsState = function()
 	if COSMETICS_ENABLED then
-		installCosmeticsSystemOnce()
-		loadCosmeticConfig()
-	else
-		constructingWeapon = nil
-		viewingProfile = nil
+		launchZenithSkinChanger()
 	end
-	replicateCosmeticState()
 end
 
 refreshCosmeticsState()
@@ -2113,12 +1765,6 @@ CrosshairModeButton.MouseButton1Click:Connect(function()
 end)
 
 CosmeticsToggle.MouseButton1Click:Connect(function()
-	local now = os.clock()
-	if (now - lastCosmeticToggleTime) < COSMETIC_TOGGLE_COOLDOWN then
-		return
-	end
-	lastCosmeticToggleTime = now
-
 	COSMETICS_ENABLED = not COSMETICS_ENABLED
 	refreshCosmeticsState()
 	syncUIControls()
