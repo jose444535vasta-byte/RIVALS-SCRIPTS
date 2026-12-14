@@ -81,10 +81,10 @@ local Config = {
 	Aimbot = true,
 	AimbotFov = 180,
 	AimbotRange = math.huge,
-	AimbotSmooth = 1, -- 1 = fijado directo sin desviarse a otro lado
+	AimbotSmooth = 1,
 	TeamCheck = true,
 	WallCheck = true,
-	TargetPart = "Head", -- "Head" para cabeza, "UpperTorso" para cuerpo
+	TargetPart = "Head",
 	TargetPriority = "Closest to crosshair",
 	MaxDistance = 1000,
 	RequireMouseLock = false,
@@ -176,6 +176,7 @@ local function getOrCreateBackupFolder()
 		guiTheme = ensureValue("StringValue", "GuiTheme", DEFAULT_GUI_THEME),
 		guiShape = ensureValue("StringValue", "GuiShape", DEFAULT_GUI_SHAPE),
 		toggleKey = ensureValue("StringValue", "ToggleKey", DEFAULT_TOGGLE_KEY.Name),
+		namedConfigsJson = ensureValue("StringValue", "NamedConfigsJson", "{}"),
 	}
 end
 
@@ -238,16 +239,12 @@ local function loadSavedSettings()
 	local attrTrig = lplr:GetAttribute(ATTR_TRIGGER_ENABLED)
 	local triggerEnabled = (attrTrig ~= nil) and (attrTrig == true) or (backup.triggerEnabled.Value == true)
 
-	-- Silent siempre desactivado al iniciar
 	local silentEnabled = DEFAULT_SILENT_ENABLED
-
-	-- Device siempre inicia en OFF al cargar
 	local deviceMode = DEFAULT_DEVICE_MODE
 
 	local attrView = lplr:GetAttribute(ATTR_AIM_VIEW_ENABLED)
 	local aimViewEnabled = (attrView ~= nil) and (attrView == true) or (backup.aimViewEnabled.Value == true)
 
-	-- Cosméticos siempre desactivados al iniciar
 	local cosmeticsEnabled = DEFAULT_COSMETICS_ENABLED
 
 	local attrAimPart = lplr:GetAttribute(ATTR_AIM_PART_MODE)
@@ -286,6 +283,43 @@ Config.Aimbot = AIMBOT_ENABLED
 Config.TeamCheck = TEAM_CHECK
 Config.MaxDistance = MAX_DISTANCE
 syncAimPartConfig(AIM_PART_MODE)
+
+-- LIMPIEZA SEGURA (EVITA 'attempt to call missing method Remove of table')
+local function safeDestroyOrRemove(obj)
+	if obj == nil then return end
+	local t = typeof(obj)
+	if t == "Instance" then
+		pcall(function() obj:Destroy() end)
+		return
+	end
+	if type(obj) == "table" then
+		if type(obj.Remove) == "function" then
+			pcall(function() obj:Remove() end)
+		elseif type(obj.Destroy) == "function" then
+			pcall(function() obj:Destroy() end)
+		end
+		for k, v in pairs(obj) do
+			if typeof(v) == "Instance" then
+				pcall(function() v:Destroy() end)
+			elseif type(v) == "table" and type(v.Remove) == "function" then
+				pcall(function() v:Remove() end)
+			end
+			obj[k] = nil
+		end
+	end
+end
+
+local function removeEsp(espEntry)
+	if espEntry == nil then return end
+	if type(espEntry) == "table" and type(espEntry.Remove) ~= "function" and type(espEntry.Destroy) ~= "function" then
+		for k, v in pairs(espEntry) do
+			safeDestroyOrRemove(v)
+			espEntry[k] = nil
+		end
+	else
+		safeDestroyOrRemove(espEntry)
+	end
+end
 
 -- VARIABLES DE ESTADO
 local isOPRunning = false
@@ -629,10 +663,10 @@ local CrosshairModeButton, CrosshairModeCorner = makeRowButton("CrosshairModeBut
 makeRowLabel("Cosméticos:", 382)
 local CosmeticsToggle, CosmeticsCorner = makeRowButton("CosmeticsToggle", 382, COSMETICS_ENABLED and Color3.fromRGB(130, 55, 180) or Color3.fromRGB(42, 42, 50), COSMETICS_ENABLED and "ON" or "OFF")
 
--- PANEL DE AJUSTES DE LA TUERCA
+-- PANEL DE AJUSTES DE LA TUERCA + GESTOR DE CONFIGURACIONES
 local GuiSettingsFrame = Instance.new("Frame")
 GuiSettingsFrame.Name = "GuiSettingsFrame"
-GuiSettingsFrame.Size = UDim2.new(0, 210, 0, 152)
+GuiSettingsFrame.Size = UDim2.new(0, 232, 0, 326)
 GuiSettingsFrame.Position = UDim2.new(0.5, 128, 0.08, 0)
 GuiSettingsFrame.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 GuiSettingsFrame.BorderSizePixel = 0
@@ -649,10 +683,10 @@ GuiSettingsStroke.Thickness = 1.5
 GuiSettingsStroke.Parent = GuiSettingsFrame
 
 local GuiSettingsTitle = Instance.new("TextLabel")
-GuiSettingsTitle.Size = UDim2.new(1, -16, 0, 26)
+GuiSettingsTitle.Size = UDim2.new(1, -16, 0, 24)
 GuiSettingsTitle.Position = UDim2.new(0, 10, 0, 4)
 GuiSettingsTitle.BackgroundTransparency = 1
-GuiSettingsTitle.Text = "AJUSTES GUI (⚙)"
+GuiSettingsTitle.Text = "CONFIGURACIONES (⚙)"
 GuiSettingsTitle.TextColor3 = Color3.fromRGB(240, 240, 245)
 GuiSettingsTitle.Font = Enum.Font.GothamBold
 GuiSettingsTitle.TextSize = 12
@@ -660,8 +694,8 @@ GuiSettingsTitle.TextXAlignment = Enum.TextXAlignment.Left
 GuiSettingsTitle.Parent = GuiSettingsFrame
 
 local GuiColorLabel = Instance.new("TextLabel")
-GuiColorLabel.Size = UDim2.new(0.45, 0, 0, 28)
-GuiColorLabel.Position = UDim2.new(0, 10, 0, 34)
+GuiColorLabel.Size = UDim2.new(0.45, 0, 0, 24)
+GuiColorLabel.Position = UDim2.new(0, 10, 0, 30)
 GuiColorLabel.BackgroundTransparency = 1
 GuiColorLabel.Text = "Color GUI:"
 GuiColorLabel.TextColor3 = Color3.fromRGB(205, 205, 215)
@@ -672,13 +706,13 @@ GuiColorLabel.Parent = GuiSettingsFrame
 
 local GuiColorButton = Instance.new("TextButton")
 GuiColorButton.Name = "GuiColorButton"
-GuiColorButton.Size = UDim2.new(0.48, 0, 0, 26)
-GuiColorButton.Position = UDim2.new(0.47, 0, 0, 35)
+GuiColorButton.Size = UDim2.new(0.48, 0, 0, 24)
+GuiColorButton.Position = UDim2.new(0.48, 0, 0, 30)
 GuiColorButton.BackgroundColor3 = Color3.fromRGB(65, 55, 130)
 GuiColorButton.Text = GUI_THEME
 GuiColorButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 GuiColorButton.Font = Enum.Font.GothamBold
-GuiColorButton.TextSize = 11
+GuiColorButton.TextSize = 10
 GuiColorButton.Parent = GuiSettingsFrame
 
 local GuiColorCorner = Instance.new("UICorner")
@@ -686,8 +720,8 @@ GuiColorCorner.CornerRadius = UDim.new(0, 5)
 GuiColorCorner.Parent = GuiColorButton
 
 local GuiShapeLabel = Instance.new("TextLabel")
-GuiShapeLabel.Size = UDim2.new(0.45, 0, 0, 28)
-GuiShapeLabel.Position = UDim2.new(0, 10, 0, 68)
+GuiShapeLabel.Size = UDim2.new(0.45, 0, 0, 24)
+GuiShapeLabel.Position = UDim2.new(0, 10, 0, 58)
 GuiShapeLabel.BackgroundTransparency = 1
 GuiShapeLabel.Text = "Bordes GUI:"
 GuiShapeLabel.TextColor3 = Color3.fromRGB(205, 205, 215)
@@ -698,13 +732,13 @@ GuiShapeLabel.Parent = GuiSettingsFrame
 
 local GuiShapeButton = Instance.new("TextButton")
 GuiShapeButton.Name = "GuiShapeButton"
-GuiShapeButton.Size = UDim2.new(0.48, 0, 0, 26)
-GuiShapeButton.Position = UDim2.new(0.47, 0, 0, 69)
+GuiShapeButton.Size = UDim2.new(0.48, 0, 0, 24)
+GuiShapeButton.Position = UDim2.new(0.48, 0, 0, 58)
 GuiShapeButton.BackgroundColor3 = Color3.fromRGB(42, 42, 52)
 GuiShapeButton.Text = GUI_SHAPE
 GuiShapeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 GuiShapeButton.Font = Enum.Font.GothamBold
-GuiShapeButton.TextSize = 11
+GuiShapeButton.TextSize = 10
 GuiShapeButton.Parent = GuiSettingsFrame
 
 local GuiShapeCorner = Instance.new("UICorner")
@@ -712,8 +746,8 @@ GuiShapeCorner.CornerRadius = UDim.new(0, 5)
 GuiShapeCorner.Parent = GuiShapeButton
 
 local ToggleKeyLabel = Instance.new("TextLabel")
-ToggleKeyLabel.Size = UDim2.new(0.45, 0, 0, 28)
-ToggleKeyLabel.Position = UDim2.new(0, 10, 0, 102)
+ToggleKeyLabel.Size = UDim2.new(0.45, 0, 0, 24)
+ToggleKeyLabel.Position = UDim2.new(0, 10, 0, 86)
 ToggleKeyLabel.BackgroundTransparency = 1
 ToggleKeyLabel.Text = "Tecla GUI:"
 ToggleKeyLabel.TextColor3 = Color3.fromRGB(205, 205, 215)
@@ -724,8 +758,8 @@ ToggleKeyLabel.Parent = GuiSettingsFrame
 
 local ToggleKeyButton = Instance.new("TextButton")
 ToggleKeyButton.Name = "ToggleKeyButton"
-ToggleKeyButton.Size = UDim2.new(0.48, 0, 0, 26)
-ToggleKeyButton.Position = UDim2.new(0.47, 0, 0, 103)
+ToggleKeyButton.Size = UDim2.new(0.48, 0, 0, 24)
+ToggleKeyButton.Position = UDim2.new(0.48, 0, 0, 86)
 ToggleKeyButton.BackgroundColor3 = Color3.fromRGB(55, 55, 70)
 ToggleKeyButton.Text = TOGGLE_GUI_KEY.Name
 ToggleKeyButton.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -736,6 +770,94 @@ ToggleKeyButton.Parent = GuiSettingsFrame
 local ToggleKeyCorner = Instance.new("UICorner")
 ToggleKeyCorner.CornerRadius = UDim.new(0, 5)
 ToggleKeyCorner.Parent = ToggleKeyButton
+
+local ConfigDivider = Instance.new("Frame")
+ConfigDivider.Size = UDim2.new(1, -20, 0, 1)
+ConfigDivider.Position = UDim2.new(0, 10, 0, 116)
+ConfigDivider.BackgroundColor3 = Color3.fromRGB(55, 55, 68)
+ConfigDivider.BorderSizePixel = 0
+ConfigDivider.Parent = GuiSettingsFrame
+
+local ConfigSectionLabel = Instance.new("TextLabel")
+ConfigSectionLabel.Size = UDim2.new(1, -20, 0, 18)
+ConfigSectionLabel.Position = UDim2.new(0, 10, 0, 120)
+ConfigSectionLabel.BackgroundTransparency = 1
+ConfigSectionLabel.Text = "MIS CONFIGS"
+ConfigSectionLabel.TextColor3 = Color3.fromRGB(220, 220, 235)
+ConfigSectionLabel.Font = Enum.Font.GothamBold
+ConfigSectionLabel.TextSize = 10
+ConfigSectionLabel.TextXAlignment = Enum.TextXAlignment.Left
+ConfigSectionLabel.Parent = GuiSettingsFrame
+
+local ConfigNameBox = Instance.new("TextBox")
+ConfigNameBox.Name = "ConfigNameBox"
+ConfigNameBox.Size = UDim2.new(0.56, 0, 0, 26)
+ConfigNameBox.Position = UDim2.new(0, 10, 0, 141)
+ConfigNameBox.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+ConfigNameBox.PlaceholderText = "Nombre config..."
+ConfigNameBox.PlaceholderColor3 = Color3.fromRGB(130, 130, 145)
+ConfigNameBox.Text = ""
+ConfigNameBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+ConfigNameBox.Font = Enum.Font.GothamBold
+ConfigNameBox.TextSize = 10
+ConfigNameBox.ClearTextOnFocus = false
+ConfigNameBox.Parent = GuiSettingsFrame
+
+local ConfigNameCorner = Instance.new("UICorner")
+ConfigNameCorner.CornerRadius = UDim.new(0, 5)
+ConfigNameCorner.Parent = ConfigNameBox
+
+local CreateConfigButton = Instance.new("TextButton")
+CreateConfigButton.Name = "CreateConfigButton"
+CreateConfigButton.Size = UDim2.new(0.36, 0, 0, 26)
+CreateConfigButton.Position = UDim2.new(0.60, 0, 0, 141)
+CreateConfigButton.BackgroundColor3 = Color3.fromRGB(35, 145, 75)
+CreateConfigButton.Text = "+ Crear"
+CreateConfigButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+CreateConfigButton.Font = Enum.Font.GothamBold
+CreateConfigButton.TextSize = 10
+CreateConfigButton.Parent = GuiSettingsFrame
+
+local CreateConfigCorner = Instance.new("UICorner")
+CreateConfigCorner.CornerRadius = UDim.new(0, 5)
+CreateConfigCorner.Parent = CreateConfigButton
+
+local ConfigListFrame = Instance.new("ScrollingFrame")
+ConfigListFrame.Name = "ConfigListFrame"
+ConfigListFrame.Size = UDim2.new(1, -20, 0, 134)
+ConfigListFrame.Position = UDim2.new(0, 10, 0, 173)
+ConfigListFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+ConfigListFrame.BorderSizePixel = 0
+ConfigListFrame.ScrollBarThickness = 4
+ConfigListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+ConfigListFrame.Parent = GuiSettingsFrame
+
+local ConfigListCorner = Instance.new("UICorner")
+ConfigListCorner.CornerRadius = UDim.new(0, 6)
+ConfigListCorner.Parent = ConfigListFrame
+
+local ConfigListLayout = Instance.new("UIListLayout")
+ConfigListLayout.Padding = UDim.new(0, 4)
+ConfigListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ConfigListLayout.Parent = ConfigListFrame
+
+local ConfigListPadding = Instance.new("UIPadding")
+ConfigListPadding.PaddingTop = UDim.new(0, 4)
+ConfigListPadding.PaddingBottom = UDim.new(0, 4)
+ConfigListPadding.PaddingLeft = UDim.new(0, 4)
+ConfigListPadding.PaddingRight = UDim.new(0, 4)
+ConfigListPadding.Parent = ConfigListFrame
+
+local ConfigEmptyLabel = Instance.new("TextLabel")
+ConfigEmptyLabel.Name = "ConfigEmptyLabel"
+ConfigEmptyLabel.Size = UDim2.new(1, -8, 0, 52)
+ConfigEmptyLabel.BackgroundTransparency = 1
+ConfigEmptyLabel.Text = "No tienes configs aún.\nEscribe un nombre y pulsa + Crear."
+ConfigEmptyLabel.TextColor3 = Color3.fromRGB(155, 155, 170)
+ConfigEmptyLabel.Font = Enum.Font.Gotham
+ConfigEmptyLabel.TextSize = 10
+ConfigEmptyLabel.TextWrapped = true
+ConfigEmptyLabel.Parent = ConfigListFrame
 
 local StatusLabel = Instance.new("TextLabel")
 StatusLabel.Size = UDim2.new(1, -24, 0, 24)
@@ -763,6 +885,7 @@ local cornerList = {
 	{ TriggerCorner, 5 }, { SilentCorner, 5 }, { DeviceCorner, 5 }, { AimViewToggleCorner, 5 },
 	{ CrosshairModeCorner, 5 }, { CosmeticsCorner, 5 }, { AimViewCorner, 8 }, { ViewportCorner, 6 },
 	{ GuiSettingsCorner, 8 }, { GuiColorCorner, 5 }, { GuiShapeCorner, 5 }, { ToggleKeyCorner, 5 },
+	{ ConfigNameCorner, 5 }, { CreateConfigCorner, 5 }, { ConfigListCorner, 6 },
 }
 
 local function applyGuiAppearance()
@@ -824,6 +947,263 @@ local function saveCustomSettings()
 	backup.toggleKey.Value = TOGGLE_GUI_KEY.Name
 end
 
+-- GESTOR DE CONFIGURACIONES CON NOMBRE PERSONALIZADO
+local NAMED_CONFIG_FILE = "unlockall/named_configs.json"
+local savedNamedConfigs = {}
+
+local function persistNamedConfigs()
+	local encoded = "{}"
+	pcall(function()
+		encoded = HttpService:JSONEncode(savedNamedConfigs)
+	end)
+	backup.namedConfigsJson.Value = encoded
+
+	if type(writefile) == "function" then
+		pcall(function()
+			if type(makefolder) == "function" then
+				pcall(makefolder, "unlockall")
+			end
+			writefile(NAMED_CONFIG_FILE, encoded)
+		end)
+	end
+end
+
+local function loadNamedConfigs()
+	local loaded = nil
+
+	if type(readfile) == "function" and type(isfile) == "function" then
+		local okExists, exists = pcall(isfile, NAMED_CONFIG_FILE)
+		if okExists and exists then
+			pcall(function()
+				local raw = readfile(NAMED_CONFIG_FILE)
+				local decoded = HttpService:JSONDecode(raw)
+				if type(decoded) == "table" then
+					loaded = decoded
+				end
+			end)
+		end
+	end
+
+	if type(loaded) ~= "table" and type(backup.namedConfigsJson.Value) == "string" and backup.namedConfigsJson.Value ~= "" then
+		pcall(function()
+			local decoded = HttpService:JSONDecode(backup.namedConfigsJson.Value)
+			if type(decoded) == "table" then
+				loaded = decoded
+			end
+		end)
+	end
+
+	savedNamedConfigs = (type(loaded) == "table") and loaded or {}
+end
+
+local function buildCurrentConfigSnapshot()
+	return {
+		maxDistance = MAX_DISTANCE,
+		offsetBack = OFFSET_BACK,
+		teamCheck = TEAM_CHECK,
+		espEnabled = ESP_ENABLED,
+		aimbotEnabled = AIMBOT_ENABLED,
+		triggerbotEnabled = TRIGGERBOT_ENABLED,
+		silentEnabled = SILENT_ENABLED,
+		deviceMode = DEVICE_MODE,
+		aimViewEnabled = AIM_VIEW_ENABLED,
+		cosmeticsEnabled = COSMETICS_ENABLED,
+		aimPartMode = AIM_PART_MODE,
+		crosshairMode = CROSSHAIR_MODE,
+		guiTheme = GUI_THEME,
+		guiShape = GUI_SHAPE,
+		toggleKey = TOGGLE_GUI_KEY.Name,
+	}
+end
+
+local function generateDefaultConfigName()
+	local idx = 1
+	while true do
+		local candidate = "Config " .. tostring(idx)
+		local exists = false
+		for _, entry in ipairs(savedNamedConfigs) do
+			if entry.name == candidate then
+				exists = true
+				break
+			end
+		end
+		if not exists then
+			return candidate
+		end
+		idx += 1
+	end
+end
+
+local refreshCosmeticsState
+local applyDeviceSpoof
+local syncUIControls
+local updateIdleStatus
+local rebuildConfigListUI
+
+local function applyNamedConfig(entry)
+	if type(entry) ~= "table" or type(entry.data) ~= "table" then return end
+	local d = entry.data
+
+	MAX_DISTANCE = math.clamp(tonumber(d.maxDistance) or DEFAULT_MAX_DISTANCE, 10, 10000)
+	OFFSET_BACK = math.clamp(tonumber(d.offsetBack) or DEFAULT_OFFSET_BACK, -25, 50)
+	TEAM_CHECK = (d.teamCheck == true)
+	ESP_ENABLED = (d.espEnabled == true)
+	AIMBOT_ENABLED = (d.aimbotEnabled == true)
+	TRIGGERBOT_ENABLED = (d.triggerbotEnabled == true)
+	SILENT_ENABLED = (d.silentEnabled == true)
+	DEVICE_MODE = isValidDeviceMode(d.deviceMode) and d.deviceMode or DEFAULT_DEVICE_MODE
+	AIM_VIEW_ENABLED = (d.aimViewEnabled == true)
+	COSMETICS_ENABLED = (d.cosmeticsEnabled == true)
+	AIM_PART_MODE = (d.aimPartMode == "Cuerpo") and "Cuerpo" or "Cabeza"
+	CROSSHAIR_MODE = (d.crosshairMode == "Cruz") and "Cruz" or "Circulo"
+	GUI_THEME = GUI_THEMES[d.guiTheme] and d.guiTheme or DEFAULT_GUI_THEME
+	GUI_SHAPE = (d.guiShape == "Cuadrado") and "Cuadrado" or "Redondo"
+	TOGGLE_GUI_KEY = parseKeyCode(d.toggleKey)
+
+	Config.Aimbot = AIMBOT_ENABLED
+	Config.TeamCheck = TEAM_CHECK
+	Config.MaxDistance = MAX_DISTANCE
+	syncAimPartConfig(AIM_PART_MODE)
+	lockedAimTarget = nil
+
+	if DEVICE_MODE ~= "OFF" and applyDeviceSpoof then
+		applyDeviceSpoof(DEVICE_MODE)
+	end
+	if refreshCosmeticsState then
+		refreshCosmeticsState()
+	end
+
+	saveCustomSettings()
+	syncUIControls()
+	updateIdleStatus()
+end
+
+local function createOrUpdateNamedConfig(customName)
+	local cleanName = tostring(customName or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if cleanName == "" then
+		cleanName = generateDefaultConfigName()
+	end
+
+	local snapshot = buildCurrentConfigSnapshot()
+	local updated = false
+
+	for _, entry in ipairs(savedNamedConfigs) do
+		if entry.name == cleanName then
+			entry.data = snapshot
+			updated = true
+			break
+		end
+	end
+
+	if not updated then
+		table.insert(savedNamedConfigs, {
+			name = cleanName,
+			data = snapshot,
+		})
+	end
+
+	persistNamedConfigs()
+	ConfigNameBox.Text = ""
+	if rebuildConfigListUI then
+		rebuildConfigListUI()
+	end
+end
+
+local function deleteNamedConfig(targetName)
+	for i = #savedNamedConfigs, 1, -1 do
+		if savedNamedConfigs[i].name == targetName then
+			table.remove(savedNamedConfigs, i)
+		end
+	end
+	persistNamedConfigs()
+	if rebuildConfigListUI then
+		rebuildConfigListUI()
+	end
+end
+
+rebuildConfigListUI = function()
+	for _, child in ipairs(ConfigListFrame:GetChildren()) do
+		if child ~= ConfigListLayout and child ~= ConfigListPadding and child ~= ConfigEmptyLabel then
+			child:Destroy()
+		end
+	end
+
+	local count = #savedNamedConfigs
+	ConfigEmptyLabel.Visible = (count == 0)
+
+	if count == 0 then
+		ConfigListFrame.CanvasSize = UDim2.new(0, 0, 0, 60)
+		return
+	end
+
+	local isSquare = (GUI_SHAPE == "Cuadrado")
+	local rowHeight = 28
+	local spacing = 4
+
+	for idx, entry in ipairs(savedNamedConfigs) do
+		local row = Instance.new("Frame")
+		row.Name = "ConfigRow_" .. tostring(idx)
+		row.Size = UDim2.new(1, -8, 0, rowHeight)
+		row.BackgroundColor3 = Color3.fromRGB(32, 32, 40)
+		row.BorderSizePixel = 0
+		row.LayoutOrder = idx
+		row.Parent = ConfigListFrame
+
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = isSquare and UDim.new(0, 0) or UDim.new(0, 5)
+		rowCorner.Parent = row
+
+		local loadBtn = Instance.new("TextButton")
+		loadBtn.Name = "LoadButton"
+		loadBtn.Size = UDim2.new(1, -30, 1, 0)
+		loadBtn.Position = UDim2.new(0, 0, 0, 0)
+		loadBtn.BackgroundTransparency = 1
+		loadBtn.Text = "  " .. tostring(entry.name)
+		loadBtn.TextColor3 = Color3.fromRGB(240, 240, 248)
+		loadBtn.Font = Enum.Font.GothamBold
+		loadBtn.TextSize = 10
+		loadBtn.TextXAlignment = Enum.TextXAlignment.Left
+		loadBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		loadBtn.Parent = row
+
+		local delBtn = Instance.new("TextButton")
+		delBtn.Name = "DeleteButton"
+		delBtn.Size = UDim2.new(0, 24, 0, 20)
+		delBtn.Position = UDim2.new(1, -26, 0.5, -10)
+		delBtn.BackgroundColor3 = Color3.fromRGB(165, 40, 45)
+		delBtn.Text = "X"
+		delBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		delBtn.Font = Enum.Font.GothamBold
+		delBtn.TextSize = 10
+		delBtn.Parent = row
+
+		local delCorner = Instance.new("UICorner")
+		delCorner.CornerRadius = isSquare and UDim.new(0, 0) or UDim.new(0, 4)
+		delCorner.Parent = delBtn
+
+		loadBtn.MouseButton1Click:Connect(function()
+			applyNamedConfig(entry)
+		end)
+
+		delBtn.MouseButton1Click:Connect(function()
+			deleteNamedConfig(entry.name)
+		end)
+	end
+
+	local totalHeight = (count * rowHeight) + ((count - 1) * spacing) + 10
+	ConfigListFrame.CanvasSize = UDim2.new(0, 0, 0, totalHeight)
+end
+
+CreateConfigButton.MouseButton1Click:Connect(function()
+	createOrUpdateNamedConfig(ConfigNameBox.Text)
+end)
+
+ConfigNameBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		createOrUpdateNamedConfig(ConfigNameBox.Text)
+	end
+end)
+
 -- ESP OPEN SOURCE (linemaster2/esp-library)
 local ESP_SETTINGS = {
 	BoxOutlineColor = Color3.new(1, 1, 1),
@@ -860,8 +1240,9 @@ local ESP = (function()
 end)()
 
 local function applyOpenSourceESPSettings()
-	if not ESP then return end
+	if type(ESP) ~= "table" then return end
 	local active = (ESP_ENABLED == true) and not isScriptDestroyed
+
 	ESP_SETTINGS.Enabled = active
 	ESP_SETTINGS.ShowBox = active
 	ESP_SETTINGS.ShowName = active
@@ -871,26 +1252,28 @@ local function applyOpenSourceESPSettings()
 	ESP_SETTINGS.ShowSkeletons = active
 	ESP_SETTINGS.Teamcheck = false
 
-	ESP.Enabled = active
-	ESP.ShowBox = active
-	ESP.ShowName = active
-	ESP.ShowHealth = active
-	ESP.ShowTracer = active
-	ESP.ShowDistance = active
-	ESP.ShowSkeletons = active
-	ESP.Teamcheck = false
-	if ESP.MaxDistance ~= nil then
-		ESP.MaxDistance = tonumber(MAX_DISTANCE) or 650
-	end
-	if ESP.BoxType ~= nil then
-		ESP.BoxType = ESP_SETTINGS.BoxType
-	end
-	if ESP.TracerPosition ~= nil then
-		ESP.TracerPosition = ESP_SETTINGS.TracerPosition
-	end
+	pcall(function()
+		ESP.Enabled = active
+		ESP.ShowBox = active
+		ESP.ShowName = active
+		ESP.ShowHealth = active
+		ESP.ShowTracer = active
+		ESP.ShowDistance = active
+		ESP.ShowSkeletons = active
+		ESP.Teamcheck = false
+		if ESP.MaxDistance ~= nil then
+			ESP.MaxDistance = tonumber(MAX_DISTANCE) or 650
+		end
+		if ESP.BoxType ~= nil then
+			ESP.BoxType = ESP_SETTINGS.BoxType
+		end
+		if ESP.TracerPosition ~= nil then
+			ESP.TracerPosition = ESP_SETTINGS.TracerPosition
+		end
+	end)
 end
 
-local function syncUIControls()
+syncUIControls = function()
 	DistBox.Text = tostring(MAX_DISTANCE)
 	OffsetBox.Text = tostring(OFFSET_BACK)
 
@@ -937,13 +1320,14 @@ local function syncUIControls()
 	applyOpenSourceESPSettings()
 	refreshCrosshairVisual()
 	applyGuiAppearance()
+	rebuildConfigListUI()
 	if isGuiVisible then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	end
 end
 
-local function updateIdleStatus()
+updateIdleStatus = function()
 	if not isOPRunning then
 		StatusLabel.Text = "Dist:" .. tostring(MAX_DISTANCE) .. " | " .. AIM_PART_MODE
 			.. (DEVICE_MODE ~= "OFF" and (" | Dev:" .. DEVICE_MODE) or "")
@@ -985,7 +1369,7 @@ local SetControlsRemote = (function()
 	return fighter and fighter:FindFirstChild("SetControls")
 end)()
 
-local function applyDeviceSpoof(wantedDevice)
+applyDeviceSpoof = function(wantedDevice)
 	if not isValidDeviceMode(wantedDevice) or wantedDevice == "OFF" then return end
 	if not SetControlsRemote then return end
 	task.spawn(function()
@@ -1091,7 +1475,7 @@ local function isEnemyPlayer(player)
 	return true
 end
 
--- SISTEMA UNIFICADO DE COSMÉTICOS (INICIA DESACTIVADO POR DEFECTO)
+-- SISTEMA UNIFICADO DE COSMÉTICOS / SKIN (INICIA DESACTIVADO POR DEFECTO)
 local EnumLibrary = (function()
 	local m = repS:FindFirstChild("Modules") and repS.Modules:FindFirstChild("EnumLibrary")
 	if not m then return nil end
@@ -1134,7 +1518,6 @@ end)()
 
 local equipped, favorites = {}, {}
 local constructingWeapon, viewingProfile = nil, nil
-local lastUsedWeapon = nil
 local cosmeticHooksInstalled = false
 local saveFile = "unlockall/config.json"
 
@@ -1264,6 +1647,27 @@ local function loadCosmeticConfig()
 	end)
 end
 
+local lastCosmeticToggleTime = 0
+local COSMETIC_TOGGLE_COOLDOWN = 0.25
+local cosmeticReplicateQueued = false
+
+local function replicateCosmeticState()
+	if cosmeticReplicateQueued then return end
+	cosmeticReplicateQueued = true
+
+	task.delay(0.15, function()
+		cosmeticReplicateQueued = false
+		if isScriptDestroyed then return end
+		pcall(function()
+			if DataController and DataController.CurrentData and type(DataController.CurrentData.Replicate) == "function" then
+				DataController.CurrentData:Replicate("WeaponInventory")
+				DataController.CurrentData:Replicate("CosmeticInventory")
+				DataController.CurrentData:Replicate("FavoritedCosmetics")
+			end
+		end)
+	end)
+end
+
 local function installCosmeticsSystemOnce()
 	if cosmeticHooksInstalled then return end
 	cosmeticHooksInstalled = true
@@ -1389,36 +1793,15 @@ local function installCosmeticsSystemOnce()
 		local dataRemotes = remotes and remotes:FindFirstChild("Data")
 		local equipRemote = dataRemotes and dataRemotes:FindFirstChild("EquipCosmetic")
 		local favoriteRemote = dataRemotes and dataRemotes:FindFirstChild("FavoriteCosmetic")
-		local replicationRemotes = remotes and remotes:FindFirstChild("Replication")
-		local fighterRemotes = replicationRemotes and replicationRemotes:FindFirstChild("Fighter")
-		local useItemRemote = fighterRemotes and fighterRemotes:FindFirstChild("UseItem")
 
-		if equipRemote or favoriteRemote or useItemRemote then
+		if equipRemote or favoriteRemote then
 			local oldNamecall
 			oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-				if getnamecallmethod() ~= "FireServer" then
+				if checkcaller() or getnamecallmethod() ~= "FireServer" then
 					return oldNamecall(self, ...)
 				end
 
 				local args = { ... }
-
-				if useItemRemote and self == useItemRemote then
-					local objectID = args[1]
-					if FighterController and type(FighterController.GetFighter) == "function" then
-						pcall(function()
-							local fighter = FighterController:GetFighter(lplr)
-							if fighter and type(fighter.Items) == "table" then
-								for _, item in pairs(fighter.Items) do
-									local id = (type(item.Get) == "function") and item:Get("ObjectID") or item.ObjectID
-									if id == objectID then
-										lastUsedWeapon = item.Name
-										break
-									end
-								end
-							end
-						end)
-					end
-				end
 
 				if COSMETICS_ENABLED and equipRemote and self == equipRemote then
 					local weaponName, rawType, cosmeticName, options = args[1], args[2], args[3], args[4] or {}
@@ -1454,12 +1837,7 @@ local function installCosmeticsSystemOnce()
 					end
 
 					task.defer(function()
-						pcall(function()
-							if DataController and DataController.CurrentData and type(DataController.CurrentData.Replicate) == "function" then
-								local repKey = (bucketKey == "Dances") and "CosmeticInventory" or "WeaponInventory"
-								DataController.CurrentData:Replicate(repKey)
-							end
-						end)
+						replicateCosmeticState()
 						task.wait(0.2)
 						saveCosmeticConfig()
 					end)
@@ -1472,13 +1850,7 @@ local function installCosmeticsSystemOnce()
 						favorites[targetKey] = favorites[targetKey] or {}
 						favorites[targetKey][favName] = favState or nil
 						saveCosmeticConfig()
-						task.spawn(function()
-							pcall(function()
-								if DataController and DataController.CurrentData and type(DataController.CurrentData.Replicate) == "function" then
-									DataController.CurrentData:Replicate("FavoritedCosmetics")
-								end
-							end)
-						end)
+						task.spawn(replicateCosmeticState)
 						return
 					end
 				end
@@ -1493,11 +1865,7 @@ local function installCosmeticsSystemOnce()
 		and playerScripts.Modules.ClientReplicatedClasses:FindFirstChild("ClientFighter")
 		and playerScripts.Modules.ClientReplicatedClasses.ClientFighter:FindFirstChild("ClientItem")
 
-	local ClientItem = nil
-	if clientItemFolder then
-		pcall(function() ClientItem = require(clientItemFolder) end)
-	end
-
+	local ClientItem = safeRequire(clientItemFolder)
 	if ClientItem and type(ClientItem._CreateViewModel) == "function" then
 		local origCreateVM = ClientItem._CreateViewModel
 		ClientItem._CreateViewModel = function(self, viewmodelRef)
@@ -1532,65 +1900,62 @@ local function installCosmeticsSystemOnce()
 	end
 
 	local viewModelModule = clientItemFolder and clientItemFolder:FindFirstChild("ClientViewModel")
-	if viewModelModule then
-		local ClientViewModel = nil
-		pcall(function() ClientViewModel = require(viewModelModule) end)
-		if ClientViewModel then
-			if type(ClientViewModel.GetCharm) == "function" then
-				local origGetCharm = ClientViewModel.GetCharm
-				ClientViewModel.GetCharm = function(self)
-					local weaponName = self.ClientItem and self.ClientItem.Name
-					local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
-					if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] and equipped[weaponName].Charm then
-						return equipped[weaponName].Charm
-					end
-					return origGetCharm(self)
+	local ClientViewModel = safeRequire(viewModelModule)
+	if ClientViewModel then
+		if type(ClientViewModel.GetCharm) == "function" then
+			local origGetCharm = ClientViewModel.GetCharm
+			ClientViewModel.GetCharm = function(self)
+				local weaponName = self.ClientItem and self.ClientItem.Name
+				local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
+				if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] and equipped[weaponName].Charm then
+					return equipped[weaponName].Charm
 				end
+				return origGetCharm(self)
 			end
+		end
 
-			if type(ClientViewModel.GetWrap) == "function" then
-				local origGetWrap = ClientViewModel.GetWrap
-				ClientViewModel.GetWrap = function(self)
-					local weaponName = self.ClientItem and self.ClientItem.Name
-					local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
-					if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] then
-						return equipped[weaponName].Wrap or equipped[weaponName].Wrapping or origGetWrap(self)
-					end
-					return origGetWrap(self)
+		if type(ClientViewModel.GetWrap) == "function" then
+			local origGetWrap = ClientViewModel.GetWrap
+			ClientViewModel.GetWrap = function(self)
+				local weaponName = self.ClientItem and self.ClientItem.Name
+				local weaponPlayer = self.ClientItem and self.ClientItem.ClientFighter and self.ClientItem.ClientFighter.Player
+				if COSMETICS_ENABLED and weaponName and weaponPlayer == lplr and equipped[weaponName] then
+					return equipped[weaponName].Wrap or equipped[weaponName].Wrapping or origGetWrap(self)
 				end
+				return origGetWrap(self)
 			end
+		end
 
-			if type(ClientViewModel.new) == "function" then
-				local origVMNew = ClientViewModel.new
-				ClientViewModel.new = function(replicatedData, clientItem)
-					local weaponPlayer = clientItem and clientItem.ClientFighter and clientItem.ClientFighter.Player
-					local weaponName = constructingWeapon or (clientItem and clientItem.Name)
-					if COSMETICS_ENABLED and weaponPlayer == lplr and weaponName and equipped[weaponName] and ReplicatedClass and type(ReplicatedClass.ToEnum) == "function" then
-						local dataKey = ReplicatedClass:ToEnum("Data")
-						replicatedData = replicatedData or {}
-						replicatedData[dataKey] = replicatedData[dataKey] or {}
-						for _, field in ipairs({ "Skin", "Charm", "Wrap", "Wrapping" }) do
-							if equipped[weaponName][field] then
-								local fKey = ReplicatedClass:ToEnum(field)
-								if fKey then
-									replicatedData[dataKey][fKey] = equipped[weaponName][field]
-								end
+		if type(ClientViewModel.new) == "function" then
+			local origVMNew = ClientViewModel.new
+			ClientViewModel.new = function(replicatedData, clientItem)
+				local weaponPlayer = clientItem and clientItem.ClientFighter and clientItem.ClientFighter.Player
+				local weaponName = constructingWeapon or (clientItem and clientItem.Name)
+				if COSMETICS_ENABLED and weaponPlayer == lplr and weaponName and equipped[weaponName] and ReplicatedClass and type(ReplicatedClass.ToEnum) == "function" then
+					local dataKey = ReplicatedClass:ToEnum("Data")
+					replicatedData = replicatedData or {}
+					replicatedData[dataKey] = replicatedData[dataKey] or {}
+					for _, field in ipairs({ "Skin", "Charm", "Wrap", "Wrapping" }) do
+						if equipped[weaponName][field] then
+							local fKey = ReplicatedClass:ToEnum(field)
+							if fKey then
+								replicatedData[dataKey][fKey] = equipped[weaponName][field]
 							end
 						end
 					end
-
-					local result = origVMNew(replicatedData, clientItem)
-					local wrapData = weaponName and equipped[weaponName] and (equipped[weaponName].Wrap or equipped[weaponName].Wrapping)
-					if COSMETICS_ENABLED and weaponPlayer == lplr and wrapData and result and type(result._UpdateWrap) == "function" then
-						result:_UpdateWrap()
-						task.delay(0.1, function()
-							if COSMETICS_ENABLED and result and not result._destroyed and type(result._UpdateWrap) == "function" then
-								result:_UpdateWrap()
-							end
-						end)
-					end
-					return result
 				end
+
+				local result = origVMNew(replicatedData, clientItem)
+				local wrapData = weaponName and equipped[weaponName] and (equipped[weaponName].Wrap or equipped[weaponName].Wrapping)
+				if COSMETICS_ENABLED and weaponPlayer == lplr and wrapData and result and type(result._UpdateWrap) == "function" then
+					result:_UpdateWrap()
+					task.delay(0.1, function()
+						if COSMETICS_ENABLED and result and not result._destroyed and type(result._UpdateWrap) == "function" then
+							result:_UpdateWrap()
+						end
+					end)
+				end
+				return result
 			end
 		end
 	end
@@ -1598,13 +1963,14 @@ local function installCosmeticsSystemOnce()
 	if ItemLibrary and type(ItemLibrary.GetViewModelImageFromWeaponData) == "function" then
 		local origGetVMImage = ItemLibrary.GetViewModelImageFromWeaponData
 		ItemLibrary.GetViewModelImageFromWeaponData = function(self, weaponData, highRes)
-			if not COSMETICS_ENABLED or not weaponData then
+			if not COSMETICS_ENABLED or type(weaponData) ~= "table" then
 				return origGetVMImage(self, weaponData, highRes)
 			end
 			local weaponName = weaponData.Name
 			local eqSkin = weaponName and equipped[weaponName] and equipped[weaponName].Skin
-			local shouldShowSkin = eqSkin and ((weaponData.Skin and weaponData.Skin == eqSkin) or (viewingProfile == lplr))
-			if shouldShowSkin and self.ViewModels and self.ViewModels[eqSkin.Name] then
+			local skinName = (type(weaponData.Skin) == "table") and weaponData.Skin.Name or weaponData.Skin
+			local shouldShowSkin = eqSkin and ((skinName and skinName == eqSkin.Name) or (viewingProfile == lplr))
+			if shouldShowSkin and type(self.ViewModels) == "table" and self.ViewModels[eqSkin.Name] then
 				local skinInfo = self.ViewModels[eqSkin.Name]
 				return skinInfo[highRes and "ImageHighResolution" or "Image"] or skinInfo.Image
 			end
@@ -1638,14 +2004,12 @@ local function installCosmeticsSystemOnce()
 	pcall(function()
 		local pagesFolder = playerScripts:FindFirstChild("Modules") and playerScripts.Modules:FindFirstChild("Pages")
 		local viewProfileMod = pagesFolder and pagesFolder:FindFirstChild("ViewProfile")
-		if viewProfileMod then
-			local ViewProfile = require(viewProfileMod)
-			if ViewProfile and type(ViewProfile.Fetch) == "function" then
-				local origFetch = ViewProfile.Fetch
-				ViewProfile.Fetch = function(self, targetPlayer)
-					viewingProfile = targetPlayer
-					return origFetch(self, targetPlayer)
-				end
+		local ViewProfile = safeRequire(viewProfileMod)
+		if ViewProfile and type(ViewProfile.Fetch) == "function" then
+			local origFetch = ViewProfile.Fetch
+			ViewProfile.Fetch = function(self, targetPlayer)
+				viewingProfile = targetPlayer
+				return origFetch(self, targetPlayer)
 			end
 		end
 	end)
@@ -1653,21 +2017,15 @@ local function installCosmeticsSystemOnce()
 	loadCosmeticConfig()
 end
 
-local function refreshCosmeticsState()
-	if not COSMETICS_ENABLED then
-		return
+refreshCosmeticsState = function()
+	if COSMETICS_ENABLED then
+		installCosmeticsSystemOnce()
+		loadCosmeticConfig()
+	else
+		constructingWeapon = nil
+		viewingProfile = nil
 	end
-	installCosmeticsSystemOnce()
-	loadCosmeticConfig()
-	pcall(function()
-		if DataController and DataController.CurrentData then
-			if type(DataController.CurrentData.Replicate) == "function" then
-				DataController.CurrentData:Replicate("WeaponInventory")
-				DataController.CurrentData:Replicate("CosmeticInventory")
-				DataController.CurrentData:Replicate("FavoritedCosmetics")
-			end
-		end
-	end)
+	replicateCosmeticState()
 end
 
 refreshCosmeticsState()
@@ -1755,6 +2113,12 @@ CrosshairModeButton.MouseButton1Click:Connect(function()
 end)
 
 CosmeticsToggle.MouseButton1Click:Connect(function()
+	local now = os.clock()
+	if (now - lastCosmeticToggleTime) < COSMETIC_TOGGLE_COOLDOWN then
+		return
+	end
+	lastCosmeticToggleTime = now
+
 	COSMETICS_ENABLED = not COSMETICS_ENABLED
 	refreshCosmeticsState()
 	syncUIControls()
@@ -1816,12 +2180,14 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 local function makeDraggable(dragHandle, targetFrame)
+	if not dragHandle or not targetFrame then return end
 	local dragging = false
 	local dragInput = nil
 	local dragStart = nil
 	local startPos = nil
 
 	local function updateDrag(input)
+		if not dragging or not dragStart or not startPos then return end
 		local delta = input.Position - dragStart
 		targetFrame.Position = UDim2.new(
 			startPos.X.Scale,
@@ -1863,6 +2229,7 @@ makeDraggable(AimViewHeader, AimViewFrame)
 makeDraggable(GuiSettingsTitle, GuiSettingsFrame)
 
 local function isDummyName(modelName)
+	if type(modelName) ~= "string" then return false end
 	local lower = string.lower(modelName)
 	return string.find(lower, "dummy", 1, true) ~= nil
 		or string.find(lower, "dpsdummy", 1, true) ~= nil
@@ -1907,7 +2274,7 @@ local function isWallPart(hitInst)
 end
 
 local function hasClearLineOfSight(fromPosition, targetModel, aimPart)
-	if not targetModel or not aimPart then return false end
+	if not targetModel or not aimPart or not aimPart:IsA("BasePart") then return false end
 	local direction = aimPart.Position - fromPosition
 	if direction.Magnitude <= 0.05 then return true end
 
@@ -2186,7 +2553,7 @@ if type(hookfunction) == "function" and type(newcclosure) == "function" then
 		local shootEnum = (enum and type(enum.ToEnum) == "function") and enum:ToEnum("StartShooting") or "StartShooting"
 		local oldFireServer
 		oldFireServer = hookfunction(useItemRemote.FireServer, newcclosure(function(self, objID, enumVal, camdata, extra)
-			if SILENT_ENABLED and self == useItemRemote and enumVal == shootEnum then
+			if not checkcaller() and SILENT_ENABLED and self == useItemRemote and enumVal == shootEnum then
 				local root = lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart")
 				local t = getSilentTarget()
 				if root and t then
@@ -2245,7 +2612,8 @@ end
 
 -- AIMBOT FIJO A CABEZA O CUERPO + RESPETANDO TEAM CHECK
 local function finite(v)
-	return v.X == v.X and v.Y == v.Y and v.Z == v.Z
+	return typeof(v) == "Vector3"
+		and v.X == v.X and v.Y == v.Y and v.Z == v.Z
 		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
 end
 
@@ -2277,6 +2645,7 @@ local function validEnemy(plr)
 end
 
 local function findNamedPart(root, name)
+	if not root then return nil end
 	local direct = root:FindFirstChild(name)
 	if direct and direct:IsA("BasePart") then return direct end
 	for _, d in ipairs(root:GetDescendants()) do
@@ -2285,6 +2654,7 @@ local function findNamedPart(root, name)
 end
 
 local function aimPart(char)
+	if not char then return nil end
 	if AIM_PART_MODE == "Cuerpo" then
 		local pBody = findNamedPart(char, "UpperTorso")
 			or findNamedPart(char, "Torso")
@@ -2303,9 +2673,12 @@ local function angleBetween(a, b)
 end
 
 local function visible(origin, part, char)
+	if not part or not part:IsA("BasePart") then return false end
 	local rp = RaycastParams.new()
 	rp.FilterType = Enum.RaycastFilterType.Exclude
-	rp.FilterDescendantsInstances = { getChar(), char, ESPFolder }
+	local filter = { char, ESPFolder }
+	if getChar() then table.insert(filter, getChar()) end
+	rp.FilterDescendantsInstances = filter
 	rp.IgnoreWater = true
 	return Workspace:Raycast(origin, part.Position - origin, rp) == nil
 end
@@ -2440,7 +2813,7 @@ RunService:BindToRenderStep(AIMBOT_BIND_NAME, Enum.RenderPriority.Last.Value, fu
 	lockedAimTarget = model
 	updateHeadAimView(model, target)
 
-	if target then
+	if target and target:IsA("BasePart") then
 		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, target.Position)
 	end
 
@@ -2588,6 +2961,8 @@ local function hasKnifeViewModel(targetPlayer)
 end
 
 local OP_BIND_NAME = "OP_FighterDesyncLoop"
+local RESTORE_BIND_NAME = "__restore"
+
 local function setOPActive(state)
 	isOPRunning = (state == true)
 	env.Config = env.Config or {
@@ -2625,32 +3000,33 @@ local function setOPActive(state)
 				desyncCF = CFrame.lookAt(desyncPos, targetHead.Position)
 			end
 
-			if desyncCF and lplr.Character then
-				local myRoot = lplr.Character:FindFirstChild("HumanoidRootPart")
-				if myRoot then
-					local oldCF = myRoot.CFrame
-					local oldVel = myRoot.AssemblyLinearVelocity
-					local oldRotVel = myRoot.AssemblyAngularVelocity
-					myRoot.CFrame = desyncCF
-					runS:BindToRenderStep("__restore", 101, function()
-						if myRoot and myRoot.Parent then
-							myRoot.CFrame = oldCF
-							myRoot.AssemblyLinearVelocity = oldVel
-							myRoot.AssemblyAngularVelocity = oldRotVel
-						end
-						pcall(function()
-							runS:UnbindFromRenderStep("__restore")
-						end)
+			local myRoot = lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart")
+			if desyncCF and myRoot and myRoot:IsA("BasePart") then
+				local oldCF = myRoot.CFrame
+				local oldVel = myRoot.AssemblyLinearVelocity
+				local oldRotVel = myRoot.AssemblyAngularVelocity
+				pcall(function()
+					runS:UnbindFromRenderStep(RESTORE_BIND_NAME)
+				end)
+				myRoot.CFrame = desyncCF
+				runS:BindToRenderStep(RESTORE_BIND_NAME, 101, function()
+					if myRoot and myRoot.Parent then
+						myRoot.CFrame = oldCF
+						myRoot.AssemblyLinearVelocity = oldVel
+						myRoot.AssemblyAngularVelocity = oldRotVel
+					end
+					pcall(function()
+						runS:UnbindFromRenderStep(RESTORE_BIND_NAME)
 					end)
-				end
+				end)
 			end
 
 			if not (env.Config and env.Config.Enabled) then return end
 			local silentPart = SILENT_ENABLED and getSilentTarget() or nil
 			local shotPart = silentPart or targetHead
-			if not shotPart then return end
+			if not shotPart or not shotPart:IsA("BasePart") then return end
 			if targetPlayer and deflecting[targetPlayer] then return end
-			if not lplr.Character or not lplr.Character:FindFirstChild("HumanoidRootPart") then return end
+			if not myRoot or not myRoot.Parent then return end
 			if not FighterController or not FighterController.LocalFighter then return end
 			local item = FighterController.LocalFighter.EquippedItem
 			if not item then return end
@@ -2659,17 +3035,11 @@ local function setOPActive(state)
 			if tick() - lastFire < fireRate then return end
 			lastFire = tick()
 
-			local originPos = desyncCF and desyncCF.Position or (targetRoot and targetRoot.Position or lplr.Character.HumanoidRootPart.Position)
+			local originPos = desyncCF and desyncCF.Position or (targetRoot and targetRoot.Position or myRoot.Position)
 			local targetPos = shotPart.Position
 			local aimCF = CFrame.lookAt(originPos, targetPos)
 			local targetCF = shotPart.CFrame
-			local randomOffset = Vector3.new(
-				(math.random() - 0.5) * 0.1,
-				(math.random() - 0.5) * 0.1,
-				(math.random() - 0.5) * 0.1
-			)
-			local aimedPos = targetPos + randomOffset
-			local objSpaceHeadOffset = shotPart.CFrame:ToObjectSpace(CFrame.new(aimedPos))
+			local objSpaceHeadOffset = shotPart.CFrame:ToObjectSpace(CFrame.new(targetPos))
 			local cameradata = {}
 			cameradata[utf8.char(1)] = {
 				[utf8.char(0)] = util and util:EncodeCFrame(aimCF) or aimCF,
@@ -2681,18 +3051,24 @@ local function setOPActive(state)
 			pcall(function()
 				local objId = (type(item.Get) == "function") and item:Get("ObjectID") or item.ObjectID
 				local actionEnum = (enum and type(enum.ToEnum) == "function") and enum:ToEnum("StartShooting") or "StartShooting"
-				repS.Remotes.Replication.Fighter.UseItem:FireServer(
-					objId,
-					actionEnum,
-					cameradata,
-					nil
-				)
+				local remotes = repS:FindFirstChild("Remotes")
+				local repl = remotes and remotes:FindFirstChild("Replication")
+				local fighter = repl and repl:FindFirstChild("Fighter")
+				local useItem = fighter and fighter:FindFirstChild("UseItem")
+				if useItem then
+					useItem:FireServer(
+						objId,
+						actionEnum,
+						cameradata,
+						nil
+					)
+				end
 			end)
 		end)
 	else
 		pcall(function()
 			runS:UnbindFromRenderStep(OP_BIND_NAME)
-			runS:UnbindFromRenderStep("__restore")
+			runS:UnbindFromRenderStep(RESTORE_BIND_NAME)
 		end)
 		updateIdleStatus()
 	end
@@ -2700,11 +3076,10 @@ local function setOPActive(state)
 	syncUIControls()
 end
 
--- Limpieza segura al reaparecer el personaje
 lplr.CharacterAdded:Connect(function()
 	lockedAimTarget = nil
 	pcall(function()
-		runS:UnbindFromRenderStep("__restore")
+		runS:UnbindFromRenderStep(RESTORE_BIND_NAME)
 	end)
 end)
 
@@ -2720,6 +3095,7 @@ CloseButton.MouseButton1Click:Connect(function()
 	syncUIControls()
 end)
 
+loadNamedConfigs()
 saveCustomSettings()
 syncUIControls()
 updateIdleStatus()
